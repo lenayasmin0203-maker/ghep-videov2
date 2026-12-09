@@ -1,1 +1,54 @@
-
+name: Tạo bộ cài Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài thư viện
+        run: pip install -r requirements.txt
+      - name: Ghi phiên bản
+        shell: pwsh
+        run: |
+          "VERSION = `"$env:VERSION`"`nREPO = `"$env:GITHUB_REPOSITORY`"" | Set-Content app/build_info.py -Encoding utf8
+      - name: Đóng gói ứng dụng
+        run: pyinstaller --noconfirm --noconsole --name GhepVideo --icon icon.ico --add-data "icon.ico;." main.py
+      - name: Tải FFmpeg
+        shell: pwsh
+        run: |
+          try { Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip }
+          catch { Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip }
+          Expand-Archive ffmpeg.zip ffmpeg
+          New-Item -ItemType Directory dist/GhepVideo/tools | Out-Null
+          Get-ChildItem ffmpeg -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination dist/GhepVideo/tools
+      - name: Ghép thử bằng bản đã đóng gói
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/GhepVideo/GhepVideo.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "Ghép thử quá lâu" }
+          if ($p.ExitCode -ne 0) { throw "Ghép thử thất bại" }
+      - name: Tạo file Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhepVideo-Setup
+          path: output/*.exe
+      - name: Đăng bản phát hành
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$env:VERSION" (Get-Item output/*.exe).FullName --title "Ghép Video $env:VERSION" --notes "Tải file .exe bên dưới để cài đặt."
